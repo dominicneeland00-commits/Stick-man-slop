@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Slope Stickman: VFX Arena</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#070b16;color:#eaf0ff;font-family:system-ui,Arial,sans-serif;display:flex;justify-content:center;min-height:100vh;overflow:hidden}
+#wrap{width:min(1100px,100vw);padding:12px}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.title{font-weight:900;letter-spacing:1px}.title b{color:#8b5cf6}.hint{font-size:12px;color:#8490aa}
+#game{width:100%;aspect-ratio:16/9;display:block;background:#090e1d;border:1px solid #293653;border-radius:14px;box-shadow:0 0 35px #0008}
+.controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;color:#9ca8c0;font-size:12px}.key{padding:4px 7px;border:1px solid #33415f;border-radius:6px;background:#111a2e;color:#e8edff}
+button{background:#171f35;color:white;border:1px solid #364565;border-radius:8px;padding:7px 11px;cursor:pointer}button:hover{background:#222d49}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div class="top"><div class="title">SLOPE <b>STICKMAN</b> — VFX ARENA</div><div class="hint">WASD / ARROWS • J punch • K kick • SPACE dash • R restart</div></div>
+  <canvas id="game" width="1100" height="619"></canvas>
+  <div class="controls">
+    <span class="key">A/D</span> move
+    <span class="key">W</span> jump
+    <span class="key">J</span> punch
+    <span class="key">K</span> kick
+    <span class="key">SPACE</span> dash
+    <span class="key">R</span> restart
+    <button id="restart">Restart</button>
+  </div>
+</div>
+<script>
+const c=document.getElementById("game"),ctx=c.getContext("2d");
+const W=c.width,H=c.height,GRAV=.55;
+const keys={}; let particles=[],slashes=[],texts=[],shake=0,flash=0,slow=0,gameOver=false;
+addEventListener("keydown",e=>{keys[e.key.toLowerCase()]=true;if([" ","arrowup","arrowdown","arrowleft","arrowright"].includes(e.key.toLowerCase()))e.preventDefault();if(e.key.toLowerCase()=="r")reset()});
+addEventListener("keyup",e=>keys[e.key.toLowerCase()]=false);
+document.getElementById("restart").onclick=reset;
+
+function reset(){
+  player={x:220,y:430,vx:0,vy:0,hp:100,face:1,on:false,atk:0,atkType:"",cool:0,dash:0,inv:0};
+  enemy={x:820,y:400,vx:0,vy:0,hp:100,face:-1,on:false,atk:0,cool:50,hit:0};
+  particles=[];slashes=[];texts=[];shake=0;flash=0;slow=0;gameOver=false;
+}
+let player,enemy; reset();
+
+const slopes=[
+ {x:-100,y:535,w:440,h:70,a:-.15},
+ {x:280,y:475,w:330,h:70,a:.18},
+ {x:610,y:535,w:540,h:70,a:-.13},
+ {x:420,y:350,w:230,h:34,a:-.03}
+];
+function groundY(x){
+ let best=H+100;
+ for(const s of slopes){
+   const lx=s.x, rx=s.x+s.w;
+   if(x>=lx&&x<=rx){const t=(x-lx)/s.w;best=Math.min(best,s.y+s.h/2 + (t-.5)*s.w*Math.sin(s.a));}
+ }
+ return best;
+}
+function spawn(x,y,n=12,col="#8b5cf6",pow=4){
+ for(let i=0;i<n;i++){let a=Math.random()*Math.PI*2,sp=Math.random()*pow+.5;particles.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-1,life:30+Math.random()*25,max:55,size:2+Math.random()*4,col});}
+}
+function text(x,y,t,col="#fff"){texts.push({x,y,t,life:45,col})}
+function hitFX(x,y,big=false){
+ spawn(x,y,big?35:16,big?"#ff4fd8":"#9d7bff",big?8:5);
+ for(let i=0;i<(big?5:2);i++)slashes.push({x,y,a:Math.random()*6.28,life:16,len:big?70:35});
+ shake=big?14:7;flash=big?5:2;slow=big?10:4;
+}
+function body(p,col="#fff",enemyMode=false){
+ ctx.save();ctx.translate(p.x,p.y);ctx.scale(p.face,1);
+ ctx.strokeStyle=col;ctx.fillStyle=col;ctx.lineWidth=7;ctx.lineCap="round";
+ // glow
+ ctx.shadowBlur=12;ctx.shadowColor=col;
+ ctx.beginPath();ctx.arc(0,-53,14,0,Math.PI*2);ctx.fill();
+ ctx.beginPath();ctx.moveTo(0,-38);ctx.lineTo(0,8);ctx.stroke();
+ const moving=Math.sin(performance.now()/70+p.x)*4;
+ ctx.beginPath();ctx.moveTo(0,-25);ctx.lineTo(-20,(-5)+moving);ctx.moveTo(0,-25);ctx.lineTo(20,-7-moving);ctx.stroke();
+ ctx.beginPath();ctx.moveTo(0,8);ctx.lineTo(-18,35-moving);ctx.moveTo(0,8);ctx.lineTo(18,35+moving);ctx.stroke();
+ // eyes/visor
+ ctx.shadowBlur=0;ctx.fillStyle="#07101f";ctx.fillRect(5,-58,6,3);
+ ctx.restore();
+}
+function drawBackground(){
+ let g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,"#0b1230");g.addColorStop(1,"#080b16");ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ ctx.globalAlpha=.18;ctx.strokeStyle="#6474a0";ctx.lineWidth=1;
+ for(let x=-H;x<W+H;x+=55){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x+H,H);ctx.stroke()}
+ ctx.globalAlpha=1;
+ ctx.fillStyle="#8b5cf6";ctx.globalAlpha=.12;ctx.beginPath();ctx.arc(170,130,120,0,7);ctx.fill();ctx.globalAlpha=1;
+}
+function drawSlopes(){
+ for(const s of slopes){
+  ctx.save();ctx.translate(s.x,s.y);ctx.rotate(s.a);
+  ctx.fillStyle="#111b31";ctx.strokeStyle="#506187";ctx.lineWidth=2;
+  ctx.beginPath();ctx.roundRect(0,0,s.w,s.h,10);ctx.fill();ctx.stroke();
+  ctx.strokeStyle="#8b5cf6";ctx.globalAlpha=.45;ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(0,5);ctx.lineTo(s.w,5);ctx.stroke();
+  ctx.restore();
+ }
+}
+function move(p,isPlayer){
+ const left=keys["a"]||keys["arrowleft"],right=keys["d"]||keys["arrowright"];
+ if(isPlayer){
+  if(left)p.vx-=.55;if(right)p.vx+=.55;p.vx*=.88;p.vx=Math.max(-6,Math.min(6,p.vx));
+  if((keys["w"]||keys["arrowup"])&&p.on){p.vy=-11;p.on=false;spawn(p.x,p.y+35,8,"#54e6ff",3)}
+  if(keys[" "]&&!p.dash&&p.cool<=0){p.dash=12;p.inv=16;p.vx=p.face*13;hitFX(p.x,p.y,true)}
+  if(p.dash>0){p.dash--;p.vx=p.face*13}
+  if((keys["j"]||keys["k"])&&p.cool<=0&&p.atk<=0){p.atk=16;p.atkType=keys["k"]?"kick":"punch";p.cool=25}
+ } else {
+  const dx=player.x-p.x;p.face=dx>=0?1:-1;
+  if(Math.abs(dx)>85)p.vx+=(dx>0?.35:-.35);else p.vx*=.8;
+  p.vx=Math.max(-4,Math.min(4,p.vx));
+  if(p.on&&Math.random()<.015)p.vy=-10;
+  if(p.cool<=0&&Math.abs(dx)<125){p.atk=18;p.cool=50+Math.random()*35;p.atkType=Math.random()<.5?"punch":"kick"}
+ }
+ if(p.cool>0)p.cool--;if(p.atk>0)p.atk--;if(p.inv>0)p.inv--;
+ p.vy+=GRAV;p.x+=p.vx;p.y+=p.vy;
+ let gy=groundY(p.x);
+ if(p.y+38>=gy){p.y=gy-38;p.vy=0;p.on=true}else p.on=false;
+ p.x=Math.max(30,Math.min(W-30,p.x));
+}
+function attackCheck(a,b,isPlayer){
+ if(a.atk===10){
+  const range=a.atkType==="kick"?105:82, dmg=a.atkType==="kick"?14:9;
+  if(Math.abs(a.x-b.x)<range && Math.abs(a.y-b.y)<65 && a.face*(b.x-a.x)>0){
+   b.hp-=dmg;b.hit=9;hitFX(b.x,b.y,a.atkType==="kick");text(b.x,b.y-80,"-"+dmg,"#ff77d7");
+   b.vx=a.face*(a.atkType==="kick"?9:6);b.vy=-5;
+  }
+ }
+}
+function update(){
+ if(gameOver)return;
+ const dt=slow>0?.45:1;
+ for(let i=0;i<dt;i++){move(player,true);move(enemy,false);attackCheck(player,enemy,true);attackCheck(enemy,player,false)}
+ if(enemy.hp<=0){enemy.hp=0;gameOver=true;text(W/2,H/2,"K.O. — YOU WIN!","#7cf7d4");hitFX(enemy.x,enemy.y,true)}
+ if(player.hp<=0){player.hp=0;gameOver=true;text(W/2,H/2,"K.O. — TRY AGAIN","#ff6b9d");}
+ for(const p of particles){p.x+=p.vx;p.y+=p.vy;p.vy+=.16;p.vx*=.98;p.life--}
+ particles=particles.filter(p=>p.life>0);
+ for(const s of slashes)s.life--;slashes=slashes.filter(s=>s.life>0);
+ for(const t of texts){t.y-=.7;t.life--}texts=texts.filter(t=>t.life>0);
+ if(shake>0)shake*=.84;if(flash>0)flash--;if(slow>0)slow--;
+}
+function bar(x,y,hp,label,flip=false){
+ ctx.fillStyle="#151d31";ctx.fillRect(x,y,320,16);ctx.fillStyle=label==="PLAYER"?"#54e6ff":"#ff4fd8";
+ if(flip)ctx.fillRect(x+320-3.2*hp,y,3.2*hp,16);else ctx.fillRect(x,y,3.2*hp,16);
+ ctx.strokeStyle="#657495";ctx.strokeRect(x,y,320,16);ctx.fillStyle="#fff";ctx.font="bold 12px system-ui";ctx.fillText(label,x,y-6);
+}
+function render(){
+ drawBackground();drawSlopes();
+ for(const p of particles){ctx.globalAlpha=Math.max(0,p.life/p.max);ctx.fillStyle=p.col;ctx.beginPath();ctx.arc(p.x,p.y,p.size,0,7);ctx.fill()}ctx.globalAlpha=1;
+ for(const s of slashes){ctx.save();ctx.translate(s.x,s.y);ctx.rotate(s.a);ctx.globalAlpha=s.life/16;ctx.strokeStyle="#fff";ctx.shadowBlur=18;ctx.shadowColor="#d66bff";ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(-s.len/2,0);ctx.quadraticCurveTo(0,-18,s.len/2,0);ctx.stroke();ctx.restore()}
+ if(player.inv%2===0)body(player,"#54e6ff"); body(enemy,"#ff4fd8");
+ // attack trails
+ for(const p of [player,enemy])if(p.atk>0){ctx.save();ctx.translate(p.x+p.face*45,p.y-22);ctx.scale(p.face,1);ctx.strokeStyle=p===player?"#8bf5ff":"#ff91e7";ctx.lineWidth=8;ctx.globalAlpha=.7;ctx.beginPath();ctx.arc(0,0,p.atkType==="kick"?62:48,-.9,.9);ctx.stroke();ctx.restore()}
+ bar(30,30,player.hp,"PLAYER");bar(W-350,30,enemy.hp,"CPU",true);
+ ctx.fillStyle="#9ca8c0";ctx.font="12px system-ui";ctx.fillText("SLOPE ARENA",W/2-42,38);
+ for(const t of texts){ctx.globalAlpha=t.life/45;ctx.fillStyle=t.col;ctx.font="900 24px system-ui";ctx.textAlign="center";ctx.fillText(t.t,t.x,t.y);ctx.textAlign="left"}ctx.globalAlpha=1;
+ if(gameOver){ctx.fillStyle="#050814aa";ctx.fillRect(0,0,W,H);ctx.fillStyle="#fff";ctx.textAlign="center";ctx.font="900 48px system-ui";ctx.fillText(player.hp>0?"K.O. — YOU WIN!":"K.O. — TRY AGAIN",W/2,H/2);ctx.font="16px system-ui";ctx.fillText("Press R or Restart to play again",W/2,H/2+35);ctx.textAlign="left"}
+ if(flash){ctx.fillStyle="#fff";ctx.globalAlpha=flash/12;ctx.fillRect(0,0,W,H);ctx.globalAlpha=1}
+}
+function loop(){update();ctx.save();if(shake>1)ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);render();ctx.restore();requestAnimationFrame(loop)}
+loop();
+</script>
+
+<style>
+#v2menu{position:fixed;inset:0;background:radial-gradient(circle,#1a1240,#050713 70%);z-index:20;display:flex;align-items:center;justify-content:center;color:white;font-family:system-ui}
+.menuBox{width:min(760px,92vw);padding:34px;border:1px solid #3d4c73;border-radius:24px;background:#0d1428ee;box-shadow:0 0 80px #6d3cff33;text-align:center}
+.menuBox h1{font-size:52px;margin:0}.menuBox h1 span{color:#a66cff}.menuBox p{color:#9aa8c4}.chars{display:flex;gap:12px;justify-content:center;margin:24px 0;flex-wrap:wrap}.char{border:1px solid #33415f;background:#131c33;padding:16px 22px;border-radius:14px;cursor:pointer}.char.sel{border-color:#a66cff;box-shadow:0 0 20px #8b5cf644}.start{border:0;background:#8b5cf6;color:#fff;padding:14px 28px;border-radius:12px;font-weight:900;font-size:16px;cursor:pointer}
+#ult{position:fixed;bottom:25px;left:50%;transform:translateX(-50%);width:260px;height:10px;background:#151d31;border:1px solid #43506d;border-radius:20px;z-index:6;display:none}.ult>i{display:block;height:100%;width:0;background:linear-gradient(90deg,#54e6ff,#ff4fd8);border-radius:20px}
+</style>
+<div id="v2menu"><div class="menuBox">
+<h1>SLOPE <span>STICKMAN</span> II</h1><p>VFX ARENA • COMBO EDITION</p>
+<div class="chars">
+<div class="char sel" data-c="neon">⚡ NEON<br><small>Balanced</small></div>
+<div class="char" data-c="void">🌑 VOID<br><small>Heavy</small></div>
+<div class="char" data-c="flare">🔥 FLARE<br><small>Fast</small></div>
+</div>
+<p>New: combo meter • special ability • rage VFX • stronger CPU</p>
+<button class="start" id="startV2">ENTER ARENA</button>
+</div></div>
+<div id="ult"><i></i></div>
+<script>
+let v2char="neon", combo=0, rage=0;
+document.querySelectorAll(".char").forEach(x=>x.onclick=()=>{document.querySelectorAll(".char").forEach(y=>y.classList.remove("sel"));x.classList.add("sel");v2char=x.dataset.c});
+document.getElementById("startV2").onclick=()=>{
+ document.getElementById("v2menu").style.display="none";
+ document.getElementById("ult").style.display="block";
+ if(v2char==="void"){player.hp=115;player.vx=0}
+ if(v2char==="flare"){player.hp=90;player.cool=0}
+};
+const oldUpdate=update;
+update=function(){
+ oldUpdate();
+ if(document.getElementById("v2menu").style.display!=="none") return;
+ if(player.atk===10 && Math.abs(player.x-enemy.x)<110){combo=Math.min(99,combo+1);rage=Math.min(100,rage+5)}
+ if(enemy.hit>0)enemy.hit--;
+ const u=document.querySelector("#ult i"); if(u)u.style.width=rage+"%";
+ // Special: hold E when rage is full
+ if(keys["e"]&&rage>=100&&!gameOver){
+   rage=0; slow=24; shake=22; hitFX(enemy.x,enemy.y,true);
+   enemy.hp=Math.max(0,enemy.hp-(v2char==="void"?32:24)); enemy.vx=player.face*14;enemy.vy=-9;
+   text(enemy.x,enemy.y-110,"SPECIAL!","#fff");
+   for(let i=0;i<80;i++)spawn(player.x+player.face*60,player.y-20,1,v2char==="flare"?"#ff6b2d":"#a66cff",9);
+ }
+};
+const oldRender=render;
+render=function(){
+ oldRender();
+ if(document.getElementById("v2menu").style.display==="none"){
+   ctx.save();ctx.fillStyle="#fff";ctx.font="900 15px system-ui";ctx.fillText("COMBO x"+combo,30,75);
+   ctx.fillStyle="#9aa8c4";ctx.font="12px system-ui";ctx.fillText("E = SPECIAL",30,92);
+   ctx.restore();
+ }
+};
+</script>
+</body>
+</html>
